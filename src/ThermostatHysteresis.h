@@ -37,10 +37,10 @@ class ThermostatHysteresis final : public ThermostatBase {
   ThermostatHysteresis(TemperatureBase& sensor, BitRegisterIOAdapter& output,
                        ILogger* logger = nullptr, const char* name = nullptr);
 
-  // Validates the adapter, applies initial_output, and publishes initial state.
-  // Control starts on the next Update(); unavailable input then uses
-  // error_output.
-  bool Begin(uint32_t now_ms) override;
+  // Inherited Begin() validates the adapter, applies initial_output,
+  // and publishes initial state.
+  // Control starts on the next Update(). While waiting for the initial
+  // reading, retain the current output; faults use error_output.
   void Update(uint32_t now_ms) override;
 
   Status GetStatus() const override;
@@ -60,6 +60,9 @@ class ThermostatHysteresis final : public ThermostatBase {
   void ClearCallbacks();
 
  private:
+  bool BeginImpl(uint32_t now_ms) override;
+  void OnBeginSucceeded() override;
+
   static constexpr uint8_t kMaxCallbacks = 4;
   struct Registration {
     Callback callback;

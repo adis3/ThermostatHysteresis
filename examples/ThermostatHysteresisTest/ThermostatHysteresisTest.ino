@@ -15,12 +15,12 @@ constexpr uint32_t kInputIntervalSeconds = 4;
 constexpr uint32_t kErrorHoldSeconds = 8;
 
 enum class DemoPhase : uint8_t {
-  kStartup,
-  kRampDown,
-  kRampUp,
-  kBeforeError,
-  kReadingError,
-  kRecovering
+  Startup,
+  RampDown,
+  RampUp,
+  BeforeError,
+  ReadingError,
+  Recovering
 };
 
 // Logged objects are constructed in setup(), after Serial.begin().
@@ -28,7 +28,7 @@ TemperatureFake* g_temperature = nullptr;
 ThermostatHysteresis* g_thermostat = nullptr;
 BitRegisterIOAdapter* g_led_output = nullptr;
 bool g_initialized = false;
-DemoPhase g_demo_phase = DemoPhase::kStartup;
+DemoPhase g_demo_phase = DemoPhase::Startup;
 float g_simulated_temperature_c = kMaximumTemperatureC;
 uint32_t g_completed_cycles = 0;
 
@@ -70,7 +70,7 @@ void OnThermostatUpdate(const ThermostatHysteresis&,
     Serial.println(
         state.demand ? F("[Demo] ON delay: heating requested, waiting 2 s.")
                      : F("[Demo] OFF delay: heating satisfied, waiting 2 s."));
-  } else if (state.status == ThermostatBase::Status::kSensorError) {
+  } else if (state.status == ThermostatBase::Status::SensorError) {
     Serial.println(F("[Demo] Reading error: configured error output is ON."));
   } else {
     Serial.print(F("[Demo] Logical LED command: "));
@@ -80,7 +80,7 @@ void OnThermostatUpdate(const ThermostatHysteresis&,
 
 bool StartDemo(uint32_t now_ms) {
   ThermostatHysteresis::Config config;
-  config.mode = ThermostatBase::Mode::kHeating;
+  config.mode = ThermostatBase::Mode::Heating;
   config.target_c = 22.0f;
   config.hysteresis_c = 1.0f;  // ON below 21.5 C; OFF at or above 22.5 C.
   config.minimum_target_c = 10.0f;
@@ -99,7 +99,7 @@ bool StartDemo(uint32_t now_ms) {
     return false;
   }
   g_simulated_temperature_c = kMaximumTemperatureC;
-  g_demo_phase = DemoPhase::kStartup;
+  g_demo_phase = DemoPhase::Startup;
   g_completed_cycles = 0;
   g_last_input_at_ms = now_ms;
   g_error_started_at_ms = now_ms;
@@ -117,54 +117,54 @@ bool StartDemo(uint32_t now_ms) {
 }
 
 void AdvanceInput(uint32_t now_ms) {
-  if (g_demo_phase == DemoPhase::kStartup) {
+  if (g_demo_phase == DemoPhase::Startup) {
     const ThermostatHysteresis::State state = g_thermostat->GetState();
     if (state.startup_testing || state.pending) {
       g_temperature->SetTemperature(g_simulated_temperature_c);
       return;
     }
-    g_demo_phase = DemoPhase::kRampDown;
+    g_demo_phase = DemoPhase::RampDown;
     Serial.println(F("[Demo] Ramp down: -0.5 C every 4 s."));
   }
 
   switch (g_demo_phase) {
-    case DemoPhase::kRampDown:
+    case DemoPhase::RampDown:
       g_simulated_temperature_c -= kTemperatureStepC;
       if (g_simulated_temperature_c <= kMinimumTemperatureC) {
         g_simulated_temperature_c = kMinimumTemperatureC;
-        g_demo_phase = DemoPhase::kRampUp;
+        g_demo_phase = DemoPhase::RampUp;
         Serial.println(F("[Demo] Minimum reached. Ramp up: +0.5 C every 4 s."));
       }
       g_temperature->SetTemperature(g_simulated_temperature_c);
       break;
 
-    case DemoPhase::kRampUp:
+    case DemoPhase::RampUp:
       g_simulated_temperature_c += kTemperatureStepC;
       if (g_simulated_temperature_c >= kMaximumTemperatureC) {
         g_simulated_temperature_c = kMaximumTemperatureC;
         ++g_completed_cycles;
-        g_demo_phase = DemoPhase::kBeforeError;
+        g_demo_phase = DemoPhase::BeforeError;
         Serial.println(
             F("[Demo] Full down/up cycle complete; hold warm for 4 s."));
       }
       g_temperature->SetTemperature(g_simulated_temperature_c);
       break;
 
-    case DemoPhase::kBeforeError:
+    case DemoPhase::BeforeError:
       // At 24 C normal heating is OFF. The next error visibly forces it ON.
-      g_demo_phase = DemoPhase::kReadingError;
+      g_demo_phase = DemoPhase::ReadingError;
       g_error_started_at_ms = now_ms;
       g_temperature->SetError(TemperatureBase::Status::InvalidReading);
       Serial.println(
           F("[Demo] Inject reading error for 8 s; error output is ON."));
       break;
 
-    case DemoPhase::kReadingError:
+    case DemoPhase::ReadingError:
       if (static_cast<uint32_t>(now_ms - g_error_started_at_ms) >=
           kErrorHoldSeconds * 1000UL) {
         // SetTemperature() clears the fake's configured error.
         g_temperature->SetTemperature(g_simulated_temperature_c);
-        g_demo_phase = DemoPhase::kRecovering;
+        g_demo_phase = DemoPhase::Recovering;
         Serial.println(
             F("[Demo] Fresh 24 C reading: recover, then OFF after 2 s."));
       } else {
@@ -172,14 +172,14 @@ void AdvanceInput(uint32_t now_ms) {
       }
       break;
 
-    case DemoPhase::kRecovering:
-      g_demo_phase = DemoPhase::kRampDown;
+    case DemoPhase::Recovering:
+      g_demo_phase = DemoPhase::RampDown;
       g_simulated_temperature_c -= kTemperatureStepC;
       g_temperature->SetTemperature(g_simulated_temperature_c);
       Serial.println(F("[Demo] New cycle. Ramp down: -0.5 C every 4 s."));
       break;
 
-    case DemoPhase::kStartup:
+    case DemoPhase::Startup:
       break;
   }
 }

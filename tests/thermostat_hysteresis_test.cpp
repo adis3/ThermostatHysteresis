@@ -91,7 +91,7 @@ void TestAdapterValidation() {
   const int before = g_pin_write_counts[7];
   THERMOSTAT_HYSTERESIS_TEST_CHECK(!invalid.Begin(0));
   THERMOSTAT_HYSTERESIS_TEST_CHECK(invalid.GetStatus() ==
-                                   Status::kInitializationFailed);
+                                   Status::InitializationFailed);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(logger.error_count() == 1);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(
       logger.messages().find("OUTPUT_MODE or virtual") != std::string::npos);
@@ -113,10 +113,11 @@ void TestInitialAndAdapterPolarity() {
       Fixture fixture(invert != 0);
       auto config = fixture.thermostat().GetConfig();
       config.initial_output = initial != 0;
+      config.error_output = !config.initial_output;
       THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().SetConfig(config));
       THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().Begin(1234));
       auto state = fixture.thermostat().GetState();
-      THERMOSTAT_HYSTERESIS_TEST_CHECK(state.status == Status::kStarting &&
+      THERMOSTAT_HYSTERESIS_TEST_CHECK(state.status == Status::Starting &&
                                        state.output == config.initial_output);
       THERMOSTAT_HYSTERESIS_TEST_CHECK(state.output_changed_at_seconds == 1);
       THERMOSTAT_HYSTERESIS_TEST_CHECK(
@@ -126,14 +127,46 @@ void TestInitialAndAdapterPolarity() {
           ((config.initial_output != (invert != 0)) ? HIGH : LOW));
       fixture.thermostat().Update(1234);
       THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
-                                       Status::kNoData);
+                                       Status::Starting);
       THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.bit().Get() ==
-                                       false);
-      THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().Begin(2000));
+                                       config.initial_output);
+      fixture.thermostat().Update(11233);
+      THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
+                                       Status::Starting);
+      THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.bit().Get() ==
+                                       config.initial_output);
+      fixture.thermostat().Update(11234);
+      THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
+                                       Status::NoData);
+      THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.bit().Get() ==
+                                       config.error_output);
+      fixture.Tick(24.0f, 11235);
+      THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
+                                       Status::Ok);
+      THERMOSTAT_HYSTERESIS_TEST_CHECK(!fixture.bit().Get());
+      THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().Begin(12000));
       THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetState().output ==
                                        config.initial_output);
     }
   }
+  ++g_test_group_count;
+}
+void TestStartupSensorFault() {
+  Fixture fixture;
+  auto config = fixture.thermostat().GetConfig();
+  config.initial_output = false;
+  config.error_output = true;
+  THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().SetConfig(config));
+  THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().Begin(0));
+  fixture.thermostat().Update(1);
+  THERMOSTAT_HYSTERESIS_TEST_CHECK(!fixture.bit().Get());
+  THERMOSTAT_HYSTERESIS_TEST_CHECK(
+      fixture.sensor().SetError(TemperatureBase::Status::Timeout));
+  fixture.sensor().Update(2);
+  fixture.thermostat().Update(2);
+  THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
+                                   Status::SensorError);
+  THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.bit().Get());
   ++g_test_group_count;
 }
 void TestThresholds() {
@@ -150,7 +183,7 @@ void TestThresholds() {
   THERMOSTAT_HYSTERESIS_TEST_CHECK(!fixture.thermostat().GetState().output);
 
   auto config = fixture.thermostat().GetConfig();
-  config.mode = Thermostat::Mode::kCooling;
+  config.mode = Thermostat::Mode::Cooling;
   THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().SetConfig(config));
   fixture.Tick(20.5f, 5);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(!fixture.thermostat().GetState().output);
@@ -218,7 +251,7 @@ void TestFaultAndRecovery() {
     fixture.sensor().Update(2000);
     fixture.thermostat().Update(2000);
     THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
-                                     Status::kSensorError);
+                                     Status::SensorError);
     THERMOSTAT_HYSTERESIS_TEST_CHECK(!fixture.thermostat().GetState().output &&
                                      !fixture.thermostat().GetState().pending);
     THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.bit().Get() ==
@@ -254,16 +287,16 @@ void TestStaleAndInvalid() {
   fixture.Start(19);
   fixture.thermostat().Update(2000);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
-                                   Status::kOk);
+                                   Status::Ok);
   fixture.thermostat().Update(2001);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
-                                       Status::kStaleReading &&
+                                       Status::StaleReading &&
                                    !fixture.bit().Get());
   fixture.Tick(19, 3000);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.bit().Get());
   fixture.Tick(NAN, 3001);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
-                                       Status::kSensorError &&
+                                       Status::SensorError &&
                                    !fixture.bit().Get());
   ++g_test_group_count;
 }
@@ -312,7 +345,7 @@ void TestSetpointMemoryAndDisable() {
   THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().SetEnabled(false));
   fixture.thermostat().Update(1002);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetStatus() ==
-                                   Status::kDisabled);
+                                   Status::Disabled);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(!fixture.thermostat().GetState().output &&
                                    !fixture.bit().Get());
   ++g_test_group_count;
@@ -523,7 +556,7 @@ void TestCommonConfigurationAndFaultPrecedence() {
   THERMOSTAT_HYSTERESIS_TEST_CHECK(fixture.thermostat().GetState().output);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(base.SetEnabled(false));
   fixture.thermostat().Update(1001);
-  THERMOSTAT_HYSTERESIS_TEST_CHECK(base.GetStatus() == Status::kDisabled);
+  THERMOSTAT_HYSTERESIS_TEST_CHECK(base.GetStatus() == Status::Disabled);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(!fixture.thermostat().GetState().output);
   THERMOSTAT_HYSTERESIS_TEST_CHECK(!fixture.bit().Get());
   ++g_test_group_count;
@@ -534,6 +567,7 @@ void TestCommonConfigurationAndFaultPrecedence() {
 int main() {
   TestAdapterValidation();
   TestInitialAndAdapterPolarity();
+  TestStartupSensorFault();
   TestThresholds();
   TestDelaysAndCancellation();
   TestExpiryRechecksInput();

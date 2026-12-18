@@ -9,7 +9,8 @@ ThermostatHysteresis thermostat(sensor, output, logger, "Room");
 
 The common contract is in [ThermostatBase](../ThermostatBase/README.md).
 Startup testing, hysteresis memory, transition delays, initial/error outputs,
-inversion, and typed callbacks are all implemented in this concrete library.
+and typed callbacks are implemented in this concrete library. Output polarity
+is configured on the adapter.
 
 ## Installation and ownership
 
@@ -28,7 +29,7 @@ Copy GetConfig() before editing and check SetConfig()'s result:
 
 ~~~cpp
 auto config = thermostat.GetConfig();
-config.mode = ThermostatBase::Mode::kHeating;
+config.mode = ThermostatBase::Mode::Heating;
 config.target_c = 22.0f;
 config.hysteresis_c = 1.0f;
 config.turn_on_delay_seconds = 2;
@@ -92,15 +93,19 @@ does not restart it. On test expiry, normal control resumes and the ordinary OFF
 delay may keep output ON. A 3-second test followed by a 2-second OFF delay
 therefore gives an approximately 5-second initial ON pulse above the heating band.
 
+The initial sensor NoData wait reports Starting and retains the output applied
+by Begin(). When the wait expires, NoData uses error_output. A sensor fault
+during the wait also immediately uses error_output.
 Disabled forces logical OFF. Missing, unhealthy, or stale input applies
 error_output without transition delays. Recovery immediately evaluates demand
 from initial_demand and starts the full applicable transition delay.
 
-All settings/state are logical: true requests ON. Every output path calls
-adapter.Set(logical_output). Configure active-low physical outputs with the
-adapter constructor's final invert_output argument. The adapter's Get() and
-callbacks also report logical values, not measured equipment feedback. Physical
-outputs start logical OFF when constructed; Begin() applies initial_output.
+All settings and state are logical: true requests ON. Every output path calls
+adapter.Set(logical_output). For an active-low physical output, pass true as the
+final invert_output argument to the BitRegisterIOAdapter constructor. The
+adapter's Get() and callbacks report logical values, not measured equipment
+feedback. Physical outputs start logical OFF when constructed; Begin() applies
+initial_output.
 
 ## State, observers, and clock
 
@@ -163,8 +168,8 @@ The include remains ThermostatHysteresis.h. Methods retain their names.
 
 | Previous public name | Google-style name |
 | --- | --- |
-| Mode::Heating / Cooling | Mode::kHeating / kCooling |
-| Status::Ok (and other values) | Status::kOk (all gain k prefixes) |
+| Mode::Heating / Cooling | Mode::Heating / Cooling |
+| Status::Ok (and other values) | Status::Ok |
 | targetC | target_c |
 | minimumTargetC / maximumTargetC | minimum_target_c / maximum_target_c |
 | maximumReadingAgeSeconds | maximum_reading_age_seconds |
@@ -179,6 +184,8 @@ The include remains ThermostatHysteresis.h. Methods retain their names.
 
 TemperatureBase, BitRegisterIOAdapter, and ILogger APIs were not renamed.
 Their enum values and fields retain their existing spelling.
+The former thermostat invertOutput setting is configured through the final
+invert_output argument of the physical BitRegisterIOAdapter constructor.
 
 ## Style and package metadata
 
@@ -190,7 +197,3 @@ API classes, AVR-compatible C headers, and C++11 are explicit platform conventio
 keywords.txt uses real tab-separated columns. library.properties identifies this
 package and depends on ThermostatBase instead of bundling its implementation.
 The project URL is blank until a repository URL is assigned.
-
-Output polarity has moved from ThermostatHysteresis::Config::invert_output to
-the final BitRegisterIOAdapter physical constructor argument. Remove the former
-setting and construct active-low outputs with (pin, OUTPUT_MODE, logger, name, true).

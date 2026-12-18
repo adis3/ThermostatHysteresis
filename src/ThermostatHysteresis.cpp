@@ -11,7 +11,7 @@ ThermostatHysteresis::ThermostatHysteresis(TemperatureBase& sensor,
     : ThermostatBase(sensor, logger, name),
       output_(output),
       config_{},
-      state_{Status::kNotStarted, false, false, false, false, 0},
+      state_{Status::NotStarted, false, false, false, false, 0},
       callbacks_{},
       callback_count_(0),
       begun_(false),
@@ -75,6 +75,7 @@ bool ThermostatHysteresis::SetConfig(const Config& config) {
   reseed_requested_ = reseed_requested_ || config_.mode != config.mode ||
                       config_.initial_demand != config.initial_demand;
   config_ = config;
+  OnConfigChanged();
   reset_requested_ = true;
   return true;
 }
@@ -85,7 +86,7 @@ bool ThermostatHysteresis::SetConfig(const ThermostatBase::Config& config) {
   return SetConfig(next);
 }
 
-bool ThermostatHysteresis::Begin(uint32_t now_ms) {
+bool ThermostatHysteresis::BeginImpl(uint32_t now_ms) {
   if (busy_) {
     return false;
   }
@@ -99,7 +100,7 @@ bool ThermostatHysteresis::Begin(uint32_t now_ms) {
 
   if (!output_.IsVirtual() &&
       output_.GetMode() != BitRegisterIOAdapter::OUTPUT_MODE) {
-    state_.status = Status::kInitializationFailed;
+    state_.status = Status::InitializationFailed;
     Log(LogLevel::Error,
         "Output adapter must be OUTPUT_MODE or virtual; initialization "
         "rejected");
@@ -114,14 +115,17 @@ bool ThermostatHysteresis::Begin(uint32_t now_ms) {
   evaluated_ = false;
   has_demand_ = false;
   test_available_ = config_.enabled && config_.startup_test_seconds != 0;
-  state_.status = config_.enabled ? Status::kStarting : Status::kDisabled;
+  state_.status = config_.enabled ? Status::Starting : Status::Disabled;
   if (!was_begun) {
     state_.output_changed_at_seconds = now_ms / 1000UL;
   }
   SetOutput(config_.enabled ? config_.initial_output : false, now_ms);
-  Publish(previous, true, true);  // Force initial physical/virtual mapping.
-  busy_ = false;
   return true;
+}
+
+void ThermostatHysteresis::OnBeginSucceeded() {
+  Publish(state_, true, true);  // Force initial physical/virtual mapping.
+  busy_ = false;
 }
 
 void ThermostatHysteresis::Update(uint32_t now_ms) {
@@ -152,15 +156,19 @@ void ThermostatHysteresis::Step(uint32_t now_ms) {
   state_.status = input_status;
 
   // Always check input health before tests, evaluation intervals, or delays.
-  if (input_status != Status::kOk) {
+  if (input_status != Status::Ok) {
     state_.demand = false;
     state_.pending = false;
     state_.startup_testing = false;
     evaluated_ = false;
     has_demand_ = false;
     test_available_ = false;
-    SetOutput(input_status == Status::kDisabled ? false : config_.error_output,
-              now_ms);
+    // Keep the output applied by Begin while waiting for the first reading.
+    // Actual faults and an expired wait still use the configured error output.
+    if (input_status != Status::Starting) {
+      SetOutput(input_status == Status::Disabled ? false : config_.error_output,
+                now_ms);
+    }
     return;
   }
 
@@ -171,7 +179,7 @@ void ThermostatHysteresis::Step(uint32_t now_ms) {
     }
     if (static_cast<uint32_t>(now_ms - test_started_at_ms_) <
         Milliseconds(config_.startup_test_seconds)) {
-      state_.status = Status::kStarting;
+      state_.status = Status::Starting;
       state_.demand = false;
       state_.pending = false;
       SetOutput(true, now_ms);
@@ -217,10 +225,10 @@ bool ThermostatHysteresis::ComputeDemand(float temperature_c,
   const float lower = config_.target_c - config_.hysteresis_c * 0.5f;
   const float upper = config_.target_c + config_.hysteresis_c * 0.5f;
   if (temperature_c < lower) {
-    return config_.mode == Mode::kHeating;
+    return config_.mode == Mode::Heating;
   }
   if (temperature_c >= upper) {
-    return config_.mode == Mode::kCooling;
+    return config_.mode == Mode::Cooling;
   }
   return previous_demand;
 }
@@ -294,10 +302,10 @@ void ThermostatHysteresis::Publish(const State& previous, bool force,
            static_cast<unsigned>(snapshot.output),
            static_cast<unsigned>(snapshot.pending),
            static_cast<unsigned>(snapshot.startup_testing));
-  const bool fault = snapshot.status == Status::kNoData ||
-                     snapshot.status == Status::kSensorError ||
-                     snapshot.status == Status::kStaleReading ||
-                     snapshot.status == Status::kInitializationFailed;
+  const bool fault = snapshot.status == Status::NoData ||
+                     snapshot.status == Status::SensorError ||
+                     snapshot.status == Status::StaleReading ||
+                     snapshot.status == Status::InitializationFailed;
   Log(fault ? LogLevel::Warning : LogLevel::Info, message);
   for (uint8_t i = 0; i < count; ++i) {
     subscribers[i].callback(*this, snapshot, subscribers[i].context);
